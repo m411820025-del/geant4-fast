@@ -23,34 +23,22 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1RunAction.hh
-/// \brief Definition of the B1RunAction class
-
-#ifndef B1RunAction_h
-#define B1RunAction_h 1
-
+#pragma once
 #include "G4UserRunAction.hh"
-#include "G4Accumulable.hh"
-#include "globals.hh"
+#include "Settings.hh"
+#include <memory>
 
-class G4Run;
-
-/// Run action class
-///
-/// In EndOfRunAction(), it calculates the dose in the selected volume 
-/// from the energy deposit accumulated via stepping and event actions.
-/// The computed dose is then printed on the screen.
-
-class B1RunAction : public G4UserRunAction
-{
-  public:
-    B1RunAction();
-    virtual ~B1RunAction();
-
-    virtual void BeginOfRunAction(const G4Run*);
-    virtual void EndOfRunAction(const G4Run*);
+struct History;
+class SpectrumRun;
+class B1RunAction final : public G4UserRunAction {
+ public:
+  explicit B1RunAction(const calib::Settings& s):cfg(s) {}
+  G4Run* GenerateRun() override;
+  void EndOfRunAction(const G4Run*) override;
+  void record(const History&,double energy);
+ private:
+  const calib::Settings& cfg;
+  SpectrumRun* current=nullptr;
+  std::shared_ptr<SpectrumRun> accumulated;
+  int batches=0;
 };
-
-#endif
-

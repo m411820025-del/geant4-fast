@@ -23,50 +23,30 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1PrimaryGeneratorAction.hh
-/// \brief Definition of the B1PrimaryGeneratorAction class
-
-#ifndef B1PrimaryGeneratorAction_h
-#define B1PrimaryGeneratorAction_h 1
-
+#pragma once
+#include "Settings.hh"
 #include "G4VUserPrimaryGeneratorAction.hh"
 #include "G4ParticleGun.hh"
-#include "G4SystemOfUnits.hh"
-#include "globals.hh"
 
-class G4ParticleGun;
-
-/// The primary generator action class with particle gun.
-///
-/// The default kinematic is a 6 MeV gamma, randomly distribued 
-/// in front of the phantom across 80% of the (X,Y) phantom size.
-
-class B1PrimaryGeneratorAction : public G4VUserPrimaryGeneratorAction
-{
-  public:
-    B1PrimaryGeneratorAction();    
-    virtual ~B1PrimaryGeneratorAction();
-
-    // method from the base class
-    virtual void GeneratePrimaries(G4Event*);
-  
-    // method to access particle gun
-    const G4ParticleGun* GetParticleGun() const { return fParticleGun; }
-
-    static G4double type;
-	  static G4double energy;
-
-    inline static void setType(G4double t){ type = t;}
-	  inline static void setEnergy(G4double e){ energy = e; }
-
-    //比C++自带更快的开方函数
-	  float Invsqrt(float x);
-  
-  private:
-    G4ParticleGun*  fParticleGun; // pointer a to G4 gun class
+struct History {
+  std::size_t line=0;
+  double weight=1;
+  double rateDifference=0;
+  int collisions=0;
+  double remaining=0;
+  double exclusionZ=0;
+  bool reverse=false;
+  bool wall=false;
+  bool testDirect=false;
+  bool exclude=false;
 };
 
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-#endif
+class B1PrimaryGeneratorAction final : public G4VUserPrimaryGeneratorAction {
+ public:
+  explicit B1PrimaryGeneratorAction(const calib::Settings& s): cfg(s) {}
+  void GeneratePrimaries(G4Event*) override;
+  mutable History history;
+ private:
+  const calib::Settings& cfg;
+  G4ParticleGun gun{1};
+};

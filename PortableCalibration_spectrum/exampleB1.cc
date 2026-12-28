@@ -23,114 +23,100 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file exampleB1.cc
-/// \brief Main program of the B1 example
-
+#include "Settings.hh"
+#include "Efficiency.hh"
+#include "ScatterBias.hh"
 #include "B1DetectorConstruction.hh"
 #include "B1ActionInitialization.hh"
-
-#include "G4RunManagerFactory.hh"
-
-#include "G4UImanager.hh"
-#include "QBBC.hh"
-
-#include "G4VisExecutive.hh"
-#include "G4UIExecutive.hh"
-
+#include "G4AdjointGamma.hh"
+#include "G4EmParameters.hh"
+#include "G4EmStandardPhysics_option4.hh"
+#include "G4MTRunManager.hh"
+#include "G4PhysicalVolumeStore.hh"
+#include "G4SystemOfUnits.hh"
+#include "G4VModularPhysicsList.hh"
+#include "G4Version.hh"
 #include "Randomize.hh"
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <thread>
 
-#include "G4Timer.hh"
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-int main(int argc,char** argv)
-{
-  G4Timer* myTimer = new G4Timer();
-  myTimer->Start(); // 开始计时
-
-  // Detect interactive mode (if no arguments) and define UI session
-  //
-  G4UIExecutive* ui = 0;
-  if ( argc == 1 ) {
-    ui = new G4UIExecutive(argc, argv);
+class SpectrumPhysics final : public G4VModularPhysicsList {
+ public:
+  const calib::Settings& cfg;
+  explicit SpectrumPhysics(const calib::Settings& s):cfg(s) {
+    SetVerboseLevel(0);
+    defaultCutValue=s.opt.cut*mm;
+    RegisterPhysics(new G4EmStandardPhysics_option4(0));
+    // Expose the four separate gamma cross sections for reverse transport.
+    G4EmParameters::Instance()->SetGeneralProcessActive(false);
   }
-  else if (argc != 8){
-    G4cout << "\n模拟参数必须为8个!" << G4endl;
+  void ConstructProcess() override {
+    G4VModularPhysicsList::ConstructProcess();
+    if (cfg.opt.trials) installScatterBias(cfg);
+  }
+  void ConstructParticle() override {
+    G4VModularPhysicsList::ConstructParticle();
+    // Transportation only: extinction is integrated by ReverseTransport.
+    G4AdjointGamma::Definition();
+  }
+};
+
+int main(int argc,char** argv) try {
+  if (argc==2 && std::string(argv[1])=="--help") {
+    std::cout<<"exampleB1 [--model config/model.txt] [--source config/source.txt] [--czt config/czt.txt]\n"
+      "  [--events N] [--batches B] [--threads N] [--mode hybrid|guided|analog] [--out results]\n"
+      "  [--seed N] [--reverse P] [--isotropic P] [--wall-share P] [--trials K] [--cut-mm 0.01] [--check]\n"
+      "  [--roi LOW HIGH | --measurement FILE] [--band-keV WIDTH]\n"
+      "exampleB1 --activity-from results/efficiency.csv --measurement FILE --out results\n";
     return 0;
   }
+  const auto options=calib::parse(argc,argv);
+  if (!options.from.empty()) { calib::recalculate(options); return 0; }
+  const calib::Settings cfg(options);
+  const auto& opt=cfg.opt;
+  const auto start=std::chrono::steady_clock::now();
+  G4Random::setTheSeed(opt.seed);
+  G4MTRunManager manager;
+  const int threads=opt.threads?opt.threads:std::max(1u,std::thread::hardware_concurrency());
+  manager.SetNumberOfThreads(threads);
+  manager.SetUserInitialization(new B1DetectorConstruction(cfg.m));
+  manager.SetUserInitialization(new SpectrumPhysics(cfg));
+  manager.SetUserInitialization(new B1ActionInitialization(cfg));
+  manager.Initialize();
+  // Check the complete tree, including daughters of Boolean solids.
+  bool overlap=false;
+  for (auto* pv:*G4PhysicalVolumeStore::GetInstance())
+    if (pv->GetMotherLogical() && pv->CheckOverlaps(opt.check?10000:1000,0,false))
+      overlap=true;
+  if (overlap) throw std::runtime_error("Geometry overlap detected. Check model dimensions");
+  if (opt.check) { G4cout<<"Geometry check passed"<<G4endl; return 0; }
 
-  // Optionally: choose a different Random engine...
-  // G4Random::setTheEngine(new CLHEP::MTwistEngine);
-  
-  // Construct the default run manager
-  //
-  auto* runManager =
-    G4RunManagerFactory::CreateRunManager(G4RunManagerType::Default);
-
-  // Set mandatory initialization classes
-  //
-  // Detector construction
-  B1DetectorConstruction* Det = new B1DetectorConstruction();
-  Det->setInner(argv[3]);
-  Det->setOuter(argv[4]);
-  Det->setInsulation(argv[5]);
-  Det->setDistance(argv[6]);
-  Det->setShield(argv[7]);
-  runManager->SetUserInitialization(Det);
-
-  // Physics list
-  G4VModularPhysicsList* physicsList = new QBBC;
-  physicsList->SetVerboseLevel(1);
-  runManager->SetUserInitialization(physicsList);
-    
-  // User action initialization
-  B1ActionInitialization* Act = new B1ActionInitialization();
-  Act->setType(argv[1]);
-  Act->setEnergy(argv[2]);
-  runManager->SetUserInitialization(Act);
-  
-  // Initialize visualization
-  //
-  G4VisManager* visManager = new G4VisExecutive;
-  // G4VisExecutive can take a verbosity argument - see /vis/verbose guidance.
-  // G4VisManager* visManager = new G4VisExecutive("Quiet");
-  visManager->Initialize();
-
-  // Get the pointer to the User Interface manager
-  G4UImanager* UImanager = G4UImanager::GetUIpointer();
-
-  // Process macro or start UI session
-  //
-  if ( ! ui ) { 
-    // batch mode
-    UImanager->ApplyCommand("/run/numberOfThreads 8");
-    UImanager->ApplyCommand("/run/initialize");
-    UImanager->ApplyCommand("/run/verbose 2");
-    UImanager->ApplyCommand("/event/verbose 0");
-    UImanager->ApplyCommand("/run/beamOn 20000000");
+  std::filesystem::create_directories(opt.out);
+  std::ofstream log(opt.out/"run.txt");
+  log.exceptions(std::ios::badbit|std::ios::failbit);
+  log<<G4Version<<"\nmode "<<calib::modeName(opt.mode)<<"\nthreads "<<manager.GetNumberOfThreads()
+     <<"\nseed "<<opt.seed<<"\nevents "<<opt.events*opt.batches<<"\nbatches "<<opt.batches<<"\nreverse "<<opt.reverse
+     <<"\ntrials "<<opt.trials<<"\nwall_share "<<opt.wallShare<<"\nisotropic "<<opt.isotropic<<"\ncut_mm "<<opt.cut<<'\n';
+  log<<"roi_keV "<<cfg.measurement.low<<" "<<cfg.measurement.high<<"\nband_keV "<<opt.band<<'\n';
+  for (const auto& file:{opt.model,opt.source,opt.czt,opt.measurement}) {
+    if (file.empty()) continue;
+    std::ifstream in(file);
+    log<<"\n# "<<file.string()<<'\n'<<in.rdbuf()<<'\n';
   }
-  else { 
-    // interactive mode
-    UImanager->ApplyCommand("/control/execute init_vis.mac");
-    ui->SessionStart();
-    delete ui;
+  log.flush();
+  for (int batch=0;batch<opt.batches;++batch) {
+    if (batch) G4Random::setTheSeed(opt.seed+batch);
+    manager.BeamOn(opt.events);
   }
-
-  // Job termination
-  // Free the store: user actions, physics_list and detector_description are
-  // owned and deleted by the run manager, so they should not be deleted 
-  // in the main() program !
-  
-  myTimer->Stop();  
-  G4cout << "===========================================" << G4endl;
-  G4cout << "  Simulation Finished!" << G4endl;
-  G4cout << "  Total Execution Time: " << *myTimer << G4endl;
-  G4cout << "===========================================" << G4endl;
-  delete myTimer;
-  
-  delete visManager;
-  delete runManager;
+  const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+  log<<"\nelapsed_s "<<seconds<<'\n';
+  log.close();
+  G4cout<<"Results: "<<opt.out.string()<<" ("<<seconds<<" s)"<<G4endl;
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr<<"Error: "<<e.what()<<'\n';
+  return 1;
 }
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo.....

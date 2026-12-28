@@ -23,33 +23,16 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1SensitiveDetector.hh
-/// \brief Definition of the B1SensitiveDetector class
-
-#ifndef B1SensitiveDetector_h
-#define B1SensitiveDetector_h 1
-
+#pragma once
 #include "G4VSensitiveDetector.hh"
-#include "B1Hit.hh"
 
-class G4Step;
-class G4HCofThisEvent;
-
-class B1SensitiveDetector : public G4VSensitiveDetector {
-public:
-    B1SensitiveDetector(const G4String& name, const G4String& hitsCollectionName);
-    ~B1SensitiveDetector() override = default;
-
-    // 以下三个是 SD 的核心虚函数，会在模拟循环的不同阶段被自动调用
-    void Initialize(G4HCofThisEvent* hitCollection) override;
-    G4bool ProcessHits(G4Step* step, G4TouchableHistory* history) override;
-    void EndOfEvent(G4HCofThisEvent* hitCollection) override;
-
-private:
-    B1HitsCollection* fHitsCollection = nullptr;
-    G4int fHCID = -1; // HitsCollection 的 ID
+// A worker owns one SD, shared by the two physical CZT placements.
+class B1SensitiveDetector final : public G4VSensitiveDetector {
+ public:
+  explicit B1SensitiveDetector(const G4String& name):G4VSensitiveDetector(name) {}
+  void Initialize(G4HCofThisEvent*) override { energy=0; }
+  G4bool ProcessHits(G4Step*,G4TouchableHistory*) override;
+  double deposit() const { return energy; }
+ private:
+  double energy=0;
 };
-
-#endif
-

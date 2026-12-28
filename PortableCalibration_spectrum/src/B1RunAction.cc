@@ -23,113 +23,178 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1RunAction.cc
-/// \brief Implementation of the B1RunAction class
-
 #include "B1RunAction.hh"
-#include "G4RunManager.hh"
+#include "Efficiency.hh"
+#include "B1PrimaryGeneratorAction.hh"
+
 #include "G4Run.hh"
-#include "G4AccumulableManager.hh"
-#include "G4UnitsTable.hh"
-#include "G4SystemOfUnits.hh"
-#include "g4root.hh"
-#include "B1DetectorConstruction.hh"
-#include "B1ActionInitialization.hh"
+#include "Randomize.hh"
+#if __has_include("tools/histo/h1d.hh")
+#include "tools/histo/h1d.hh"
+#include "tools/wroot/file.hh"
+#include "tools/wroot/to.hh"
+#else
+#include "tools/histo/h1d"
+#include "tools/wroot/file"
+#include "tools/wroot/to"
+#endif
 
-extern B1DetectorConstruction * B1Det;
-extern B1ActionInitialization * B1Act;
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <stdexcept>
 
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-B1RunAction::B1RunAction()
-: G4UserRunAction()
-{
-  auto analysisManager = G4AnalysisManager::Instance();
-  // 创建能谱直方图：ID=0, 标题, 1000个分箱, 0到1.5MeV
-  analysisManager->CreateH1("Edep_Weight", "Energy Spectrum (Weight) in CZT", 1000, 0, 1500*keV);
-  analysisManager->CreateH1("Edep_Raw", "Energy Spectrum in CZT", 1000, 0, 1500*keV);
+namespace {
+double error(double sum,double sum2,double n) {
+  if (n<2 || sum2==0) return std::numeric_limits<double>::quiet_NaN();
+  return std::sqrt(std::max(0.,sum2-sum*sum/n)/(n*(n-1)));
+}
+struct Score {
+  double sum=0, sum2=0;
+  void add(double w) { sum+=w; sum2+=w*w; }
+  void merge(const Score& o) { sum+=o.sum; sum2+=o.sum2; }
+};
+struct Counts {
+  int emitted=0, probes=0, hits=0, reverseHits=0, wallHits=0, wallProbes=0;
+  Score deposited, rawPeak, measuredPeak, directPeak;
+  void merge(const Counts& o) {
+    emitted+=o.emitted;
+    probes+=o.probes;
+    hits+=o.hits;
+    reverseHits+=o.reverseHits;
+    wallHits+=o.wallHits;
+    wallProbes+=o.wallProbes;
+    deposited.merge(o.deposited);
+    rawPeak.merge(o.rawPeak);
+    measuredPeak.merge(o.measuredPeak);
+    directPeak.merge(o.directPeak);
+  }
+};
+std::ofstream output(const std::filesystem::path& file) {
+  std::ofstream out(file);
+  out.exceptions(std::ios::badbit|std::ios::failbit);
+  out<<std::setprecision(15);
+  return out;
+}
 }
 
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+class SpectrumRun final : public G4Run {
+ public:
+  explicit SpectrumRun(const calib::Settings& cfg)
+    : ideal("CZT deposited energy;keV;weighted pulses",cfg.response.bins,0,cfg.response.maximum),
+      measured("CZT measured energy;keV;weighted pulses",cfg.response.bins,0,cfg.response.maximum),
+      lines(cfg.lines.size()),efficiency(cfg) {}
 
-B1RunAction::~B1RunAction()
-{}
+  void Merge(const G4Run* other) override {
+    const auto& r=*static_cast<const SpectrumRun*>(other);
+    if (!ideal.add(r.ideal) || !measured.add(r.measured))
+      throw std::runtime_error("Incompatible worker histograms");
+    for (std::size_t i=0;i<lines.size();++i) lines[i].merge(r.lines[i]);
+    efficiency.merge(r.efficiency);
+    G4Run::Merge(other);
+  }
+  tools::histo::h1d ideal, measured;
+  std::vector<Counts> lines;
+  calib::Efficiency efficiency;
+};
 
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+G4Run* B1RunAction::GenerateRun() {
+  current=new SpectrumRun(cfg);
+  return current;
+}
 
-void B1RunAction::BeginOfRunAction(const G4Run*)
-{ 
-  // 每次 Run 开始前重置计数器
-  G4AccumulableManager::Instance()->Reset();
-
-  G4AnalysisManager::Instance()->OpenFile("spectrum_"+B1Act->type_c + "_" + B1Act->energy_c + "_" + B1Det->pipeinner_c + "_" + B1Det->pipeouter_c + "_" + B1Det->insulation_c + "_" + B1Det->distance_c + "_" + B1Det->shieldflag_c +".root");
+void B1RunAction::record(const History& h,double energy) {
+  if (h.remaining>0 || !std::isfinite(h.weight) || h.weight<0)
+    throw std::runtime_error("Incomplete adjoint ray or invalid likelihood ratio");
+  auto& line=current->lines[h.line];
+  ++line.emitted;
+  if (h.reverse) ++line.probes;
+  if (h.wall) ++line.wallProbes;
+  if (h.exclude || energy<=0 || h.weight==0) return;
+  ++line.hits;
+  if (h.reverse) ++line.reverseHits;
+  if (h.wall) ++line.wallHits;
+  line.deposited.add(h.weight);
+  const auto& response=cfg.response;
+  const double e0=cfg.lines[h.line].energy;
+  // Full absorption can differ by a few rounding bits in the sum of steps.
+  // Make a line on a bin boundary fall on the same side across compilers.
+  if (std::abs(energy-e0)<1e-10) energy=e0;
+  const double sigma=response.fwhm(energy)/2.3548200450309493;
+  const double measured=sigma>0?G4RandGauss::shoot(energy,sigma):energy;
+  current->efficiency.score(h.weight,energy,sigma,h.reverse,h.wall);
+  current->ideal.fill(energy,h.weight);
+  current->measured.fill(measured,h.weight);
+  if (std::abs(energy-e0)<=response.window) {
+    line.rawPeak.add(h.weight);
+    if (h.reverse && !h.wall) line.directPeak.add(h.weight);
+  }
+  if (std::abs(measured-e0)<=response.window) line.measuredPeak.add(h.weight);
 }
 
 void B1RunAction::EndOfRunAction(const G4Run* run) {
-    // 合并所有线程的数据
-    G4AccumulableManager* accMan = G4AccumulableManager::Instance();
-    accMan->Merge();
-
-    auto analysisManager = G4AnalysisManager::Instance();
-    analysisManager->Write();
-    analysisManager->CloseFile();
-
-    // 仅在主线程输出最终结果
-    if (IsMaster()) {
-      auto analysisReader = G4AnalysisReader::Instance();
-      analysisReader->SetFileName("spectrum_"+B1Act->type_c + "_" + B1Act->energy_c + "_" + B1Det->pipeinner_c + "_" + B1Det->pipeouter_c + "_" + B1Det->insulation_c + "_" + B1Det->distance_c + "_" + B1Det->shieldflag_c +".root");
-      
-      // 获取直方图对象 (假设 ID 为 0)
-      G4int h1Idw = analysisReader->ReadH1("Edep_Weight");
-      G4int h1Idr = analysisReader->ReadH1("Edep_Raw");
-      if (h1Idw >= 0 && h1Idr >= 0) {
-        G4H1* h_weight = analysisReader->GetH1(h1Idw);
-        G4H1* h_raw = analysisReader->GetH1(h1Idr);
-
-        G4cout << "### Writing energy spectrum to file: spectrum_data.txt" << G4endl;
-
-        // 创建输出文件流
-        std::ofstream outFile("spectrum_data.txt");
-        if (!outFile.is_open()) {
-            G4cerr << "Error: Could not open spectrum_data.txt" << G4endl;
-            return;
-        }
-
-        // 写入表头（道数、中心能量、计数值）
-        outFile << "# Type  Energy(keV) InnerRadius(cm) OuterRadius(cm) Insulation(cm) Distance(cm) Shield Efficiency" << std::endl;
-
-        // 获取总道数 (Nbins)
-        G4int nbins = h_weight->axis().bins();
-        
-        G4double counts_weight = 0;
-        G4double counts = 0;
-        // 循环提取每一道的数据
-        for (G4int i = 0; i < nbins; ++i) {
-            // 取该道的中心能量
-            G4double energyCenter = h_weight->axis().bin_center(i);
-
-            // 获取全能峰的总计数值（这里已经自动包含偏倚权重了）
-            if(energyCenter < (B1Act->energy / MeV + 0.006) && energyCenter > (B1Act->energy / MeV - 0.006)){
-              counts_weight += h_weight->bin_height(i);
-              counts += h_raw->bin_height(i);
-            }             
-        }
-        // 输出到文件，设置固定精度
-        outFile << B1Act->type_c << " "
-                << B1Act->energy_c << " "
-                << B1Det->pipeinner_c << " "
-                << B1Det->pipeouter_c << " "
-                << B1Det->insulation_c << " "
-                << B1Det->distance_c << " "
-                << B1Det->shieldflag_c << " "
-                << std::scientific << std::setprecision(8) << (counts_weight / 2000000000) << " "
-                << counts << std::endl;
-
-        outFile.close();
-        G4cout << "### File writing completed." << G4endl;
-      }
+  if (!IsMaster()) return;
+  const auto& part=*static_cast<const SpectrumRun*>(run);
+  if (part.GetNumberOfEvent()!=cfg.opt.events)
+    throw std::runtime_error("Incomplete batch");
+  if (!accumulated) accumulated=std::make_shared<SpectrumRun>(cfg);
+  accumulated->Merge(&part);
+  ++batches;
+  const auto& data=*accumulated;
+  const int n=data.GetNumberOfEvent();
+  int total=0;
+  for (const auto& line:data.lines) total+=line.emitted;
+  if (total!=n || n!=cfg.opt.events*batches) throw std::runtime_error("Run incomplete");
+  accumulated->efficiency.batch(cfg,part.efficiency,batches);
+  if (batches<cfg.opt.batches) return;
+  const auto& opt=cfg.opt;
+  auto csv=output(opt.out/"spectrum.csv");
+  csv<<"bin,center_keV,ideal_per_primary,ideal_se,measured_per_primary,measured_se,folded_per_primary,folded_se\n";
+  const auto& r=cfg.response;
+  for (int i=-1;i<=r.bins;++i) {
+    const int k=i<0?-2:(i==r.bins?-1:i);
+    if (i<0) csv<<"underflow,";
+    else if (i==r.bins) csv<<"overflow,";
+    else csv<<i<<','<<(i+0.5)*r.maximum/r.bins;
+    for (const auto* hist:{&data.ideal,&data.measured}) {
+      const double y=hist->bin_height(k);
+      const double e=hist->bin_error(k);
+      csv<<','<<y/n<<','<<error(y,e*e,n);
     }
+    const auto& folded=data.efficiency.folded[i+1];
+    csv<<','<<folded.sum/n<<','<<folded.error(n)<<'\n';
+  }
+  csv.close();
+  auto peaks=output(opt.out/"peaks.csv");
+  peaks<<"particle,energy_keV,probability,events,reverse_probes,positive_histories,"
+         "detection,detection_se,ideal_window,ideal_se,measured_window,measured_se,"
+         "direct_ideal_window,forward_positive_histories,wall_probes,wall_positive_histories\n";
+  for (std::size_t i=0;i<data.lines.size();++i) {
+    const auto& l=cfg.lines[i];
+    const auto& counts=data.lines[i];
+    const double count=counts.emitted;
+    peaks<<l.particle<<','<<l.energy<<','<<l.probability<<','<<counts.emitted
+         <<','<<counts.probes<<','<<counts.hits;
+    for (const auto& score:{counts.deposited,counts.rawPeak,counts.measuredPeak})
+      peaks<<','<<(count?score.sum/count:std::numeric_limits<double>::quiet_NaN())
+           <<','<<error(score.sum,score.sum2,count);
+    peaks<<','<<(count?counts.directPeak.sum/count:std::numeric_limits<double>::quiet_NaN())
+         <<','<<counts.hits-counts.reverseHits<<','<<counts.wallProbes<<','<<counts.wallHits<<'\n';
+    G4cout<<l.particle<<" "<<l.energy<<" keV: "<<counts.emitted
+          <<" events, "<<counts.probes<<" adjoint probes, "<<counts.hits<<" positive histories"<<G4endl;
+    if (counts.probes>0 && counts.hits-counts.reverseHits<30)
+      G4cerr<<"Warning: few forward contributions for "<<l.energy
+            <<" keV. The scattered continuum and its uncertainty may be poorly sampled."
+            <<G4endl;
+  }
+  peaks.close();
+  tools::wroot::file root(G4cout,(opt.out/"spectrum.root").string());
+  unsigned int written=0;
+  if (!tools::wroot::to(root.dir(),data.ideal,"Edep_Weight") ||
+      !tools::wroot::to(root.dir(),data.measured,"Emeas_Weight") || !root.write(written))
+    throw std::runtime_error("Could not write spectrum.root");
+  root.close();
+  data.efficiency.write(cfg,n);
 }
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......

@@ -23,40 +23,15 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1ActionInitialization.hh
-/// \brief Definition of the B1ActionInitialization class
-
-#ifndef B1ActionInitialization_h
-#define B1ActionInitialization_h 1
-
+#pragma once
 #include "G4VUserActionInitialization.hh"
-#include "G4SystemOfUnits.hh"
-#include "globals.hh"
+#include "Settings.hh"
 
-/// Action initialization class.
-
-class B1ActionInitialization : public G4VUserActionInitialization
-{
-  public:
-    B1ActionInitialization();
-    virtual ~B1ActionInitialization();
-
-    virtual void BuildForMaster() const;
-    virtual void Build() const;
-
-    static G4double type;
-	  static G4double energy;
-
-    static G4String type_c;
-	  static G4String energy_c;
-
-    inline static void setType(G4String t){ type_c = t; type = atof(t.c_str());}
-	  inline static void setEnergy(G4String e){ energy_c = e; energy = atof(e.c_str()) * keV; }
+class B1ActionInitialization final : public G4VUserActionInitialization {
+ public:
+  explicit B1ActionInitialization(const calib::Settings& s):cfg(s) {}
+  void BuildForMaster() const override;
+  void Build() const override;
+ private:
+  const calib::Settings& cfg;
 };
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-#endif
-
-    

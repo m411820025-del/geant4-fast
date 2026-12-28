@@ -23,34 +23,18 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1EventAction.hh
-/// \brief Definition of the B1EventAction class
-
-#ifndef B1EventAction_h
-#define B1EventAction_h 1
-
+#pragma once
 #include "G4UserEventAction.hh"
-#include "globals.hh"
 
-class G4Event;
-
-class B1EventAction : public G4UserEventAction
-{
-  public:
-    B1EventAction();
-    virtual ~B1EventAction();
-
-    // 在每个事件开始前调用（用于重置变量）
-    virtual void BeginOfEventAction(const G4Event* event) override;
-
-    // 在每个事件结束后调用（核心逻辑：数据提取与先后顺序判断）
-    virtual void EndOfEventAction(const G4Event* event) override;
-
-    private:
-    // 缓存 HitsCollection 的 ID，避免在每个 Event 中重复查找字符串，优化性能
-    G4int fCollID_A;
+struct History;
+class B1RunAction;
+class B1SensitiveDetector;
+class B1EventAction final : public G4UserEventAction {
+ public:
+  B1EventAction(const History& h,B1RunAction& r):history(h),run(r) {}
+  void EndOfEventAction(const G4Event*) override;
+ private:
+  const History& history;
+  B1RunAction& run;
+  B1SensitiveDetector* sd=nullptr;
 };
-
-#endif
-

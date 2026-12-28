@@ -23,53 +23,21 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1ActionInitialization.cc
-/// \brief Implementation of the B1ActionInitialization class
-
 #include "B1ActionInitialization.hh"
 #include "B1PrimaryGeneratorAction.hh"
 #include "B1RunAction.hh"
 #include "B1EventAction.hh"
+#include "ReverseTransport.hh"
 
-G4double B1ActionInitialization::type = 0;
-G4double B1ActionInitialization::energy = 662. * keV;
-G4String B1ActionInitialization::type_c = "0";
-G4String B1ActionInitialization::energy_c = "662";
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-B1ActionInitialization::B1ActionInitialization()
- : G4VUserActionInitialization()
-{}
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-B1ActionInitialization::~B1ActionInitialization()
-{}
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-void B1ActionInitialization::BuildForMaster() const
-{
-  B1RunAction* runAction = new B1RunAction;
-  SetUserAction(runAction);
+void B1ActionInitialization::BuildForMaster() const {
+  SetUserAction(new B1RunAction(cfg));
 }
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-void B1ActionInitialization::Build() const
-{
-  B1PrimaryGeneratorAction* PGun = new B1PrimaryGeneratorAction();
-  PGun->setType(type);
-  PGun->setEnergy(energy);
-  SetUserAction(PGun);
-
-  B1RunAction* runAction = new B1RunAction;
-  SetUserAction(runAction);
-
-  B1EventAction* eventAction = new B1EventAction;
-  SetUserAction(eventAction);
-}  
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+void B1ActionInitialization::Build() const {
+  auto* generator=new B1PrimaryGeneratorAction(cfg);
+  auto* run=new B1RunAction(cfg);
+  SetUserAction(generator);
+  SetUserAction(run);
+  SetUserAction(new B1EventAction(generator->history,*run));
+  if (cfg.opt.mode==calib::Mode::Hybrid)
+    SetUserAction(new ReverseTransport(cfg,generator->history));
+}

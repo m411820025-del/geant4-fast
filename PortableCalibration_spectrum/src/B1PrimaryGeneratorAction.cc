@@ -23,175 +23,128 @@
 // * acceptance of all terms of the Geant4 Software license.          *
 // ********************************************************************
 //
-//
-/// \file B1PrimaryGeneratorAction.cc
-/// \brief Implementation of the B1PrimaryGeneratorAction class
-
 #include "B1PrimaryGeneratorAction.hh"
-
-#include "G4ParticleGun.hh"
-#include "G4ParticleTable.hh"
-#include "G4ParticleDefinition.hh"
+#include "Sampling.hh"
+#include "G4AdjointGamma.hh"
+#include "G4Gamma.hh"
+#include "G4Electron.hh"
+#include "G4Positron.hh"
+#include "G4RandomDirection.hh"
 #include "G4SystemOfUnits.hh"
-#include "G4RotationMatrix.hh"
-#include "G4Event.hh"
 #include "Randomize.hh"
-#include "B1DetectorConstruction.hh"
+#include <algorithm>
 
-extern B1DetectorConstruction * B1Det;
-
-G4double B1PrimaryGeneratorAction::type = 0;
-G4double B1PrimaryGeneratorAction::energy = 662. * keV;
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-B1PrimaryGeneratorAction::B1PrimaryGeneratorAction()
-: G4VUserPrimaryGeneratorAction(),
-  fParticleGun(0)
-{
-  G4int n_particle = 10;
-  fParticleGun  = new G4ParticleGun(n_particle);
-
-  // default particle kinematic
-  G4ParticleTable* particleTable = G4ParticleTable::GetParticleTable();
-  G4String particleName;
-  G4ParticleDefinition* particle
-    = particleTable->FindParticle(particleName="gamma");
-  fParticleGun->SetParticleDefinition(particle);
+namespace {
+G4ThreeVector sourcePosition(const calib::Model& m,bool bias,double& weight) {
+  if (!m.layer) return {0,0,m.pipeZ()-m.inner()+m.inset};
+  const double half=m.sourceLength/2, scale=m.pipeZ()-m.planeZ();
+  const double x=bias?calib::sampleX(half,scale,G4UniformRand()):(2*G4UniformRand()-1)*half;
+  if (bias) weight*=calib::axialWeight(x,half,scale);
+  const double inner=m.inner()-m.depth;
+  const double r=std::sqrt(inner*inner+G4UniformRand()*m.depth*(m.inner()+inner));
+  const double phi=2*calib::piValue*G4UniformRand();
+  return {x,r*std::cos(phi),m.pipeZ()+r*std::sin(phi)};
+}
 }
 
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
+void B1PrimaryGeneratorAction::GeneratePrimaries(G4Event* event) {
+  history={};
+  auto& h=history;
+  h.line=cfg.select(G4UniformRand());
+  const auto& line=cfg.lines[h.line];
+  const auto& m=cfg.m;
+  const auto& opt=cfg.opt;
+  const bool gamma=line.particle=="gamma";
+  const bool hybrid=gamma && opt.mode==calib::Mode::Hybrid;
+  const bool guided=gamma && opt.mode!=calib::Mode::Analog;
+  const auto source=sourcePosition(m,guided,h.weight);
+  // Nested rectangles as seen from this source. Every uncollided path
+  // to the small face also passes through the larger wall rectangle.
+  const double dz=source.z()-m.planeZ();
+  const G4ThreeVector face(0,m.centerY(),m.planeZ());
+  const double wallZ=m.pipeZ()-m.outer()+0.25*m.wall;
+  const double dzWall=source.z()-wallZ;
+  const double extra=std::min({dzWall,wallZ-m.planeZ(),m.margin});
+  const bool splitWall=hybrid && opt.wallShare>0 && extra>0;
+  const auto panel=source+(dzWall/dz)*(face-source);
+  const double w=m.crystals[0], height=m.crystals[1];
+  const double wallWidth=w+extra, wallHeight=height+extra;
+  auto target=[](G4ThreeVector center,double width,double sizeY) {
+    const double x=(G4UniformRand()-0.5)*width;
+    const double y=(G4UniformRand()-0.5)*sizeY;
+    return center+G4ThreeVector(x,y,0);
+  };
+  auto excludeDirect=[&](const G4ThreeVector& dir,G4ThreeVector center,double width,double sizeY) {
+    if (dir.z()>=0) return;
+    const auto offset=source+((center.z()-source.z())/dir.z())*dir-center;
+    h.testDirect=std::abs(offset.x())<=width/2 && std::abs(offset.y())<=sizeY/2;
+    h.exclusionZ=center.z();
+  };
+  auto emit=[&](G4ParticleDefinition* particle,const G4ThreeVector& pos,const G4ThreeVector& dir) {
+    gun.SetParticleDefinition(particle);
+    gun.SetParticleEnergy(line.energy*keV);
+    gun.SetParticlePosition(pos);
+    gun.SetParticleMomentumDirection(dir);
+    gun.GeneratePrimaryVertex(event);
+  };
 
-B1PrimaryGeneratorAction::~B1PrimaryGeneratorAction()
-{
-  delete fParticleGun;
-}
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-
-void B1PrimaryGeneratorAction::GeneratePrimaries(G4Event* anEvent)
-{
-  //this function is called at the begining of ecah event
-  //
-  //源能量
-  //G4double re = CLHEP::RandFlat::shoot();
-  //G4double energy = 937.48;
-  // if(re < 0.191610547){
-  //   energy = 121.78;
-  // }
-  // else if(re < 0.369506857){
-  //   energy = 344.28;
-  // }
-  // else if(re < 0.510303943){
-  //   energy = 1408.01;
-  // }
-  // else if(re < 0.608201945){
-  //   energy = 964.08;
-  // }
-  // else if(re < 0.699658411){
-  //   energy = 1112.07;
-  // }
-  // else if(re < 0.786409272){
-  //   energy = 778.9;
-  // }
-  // else if(re < 0.854827696){
-  //   energy = 1085.87;
-  // }
-  // else if(re < 0.905657445){
-  //   energy = 244.7;
-  // }
-  // else if(re < 0.934112743){
-  //   energy = 867.38;
-  // }
-  // else if(re < 0.953023041){
-  //   energy = 443.97;
-  // }
-  // else if(re < 0.968000114){
-  //   energy = 411.12;
-  // }
-  // else if(re < 0.979580131){
-  //   energy = 1089.74;
-  // }
-  // else if(re < 0.990464382){
-  //   energy = 1299.14;
-  // }
-  // else{
-  //   energy = 1212.95;
-  // }
-  fParticleGun->SetParticleEnergy(energy);
-  //源位置
-  G4double x0=0;
-  G4double y0=0;
-  G4double z0=-100.*cm + 3.*cm + B1Det->distance + B1Det->insulation + B1Det->pipeouter; //水管中心
-  G4double pipeRo = B1Det->pipeinner;
-  G4double pipeRi = B1Det->pipeinner - 0.1 * mm;
-  G4double pipeH = 3. * m;
-  if (type == 0) {
-    z0 -= B1Det->pipeinner;
-  }
-  else if (type == 1) {
-    G4double rand1 = CLHEP::RandFlat::shoot();
-    x0 = pipeH * (rand1 - 0.5);                        //抽样管道长度方向
-    G4double rand2 = CLHEP::RandFlat::shoot();
-    G4double ro = pipeRo / cm;
-    G4double ri = pipeRi / cm;
-    G4double r = Invsqrt(rand2*(ro*ro-ri*ri)+ri*ri);  //抽样管道径向
-    G4double rand3 = CLHEP::RandFlat::shoot();        //抽样角度
-    y0 = r * cos(rand3 * 360. * deg) * cm;
-    z0 = r * sin(rand3 * 360. * deg) * cm + z0;
-  }
-  G4ThreeVector source = G4ThreeVector(x0, y0, z0);
-  fParticleGun->SetParticlePosition(source);
-  //方向抽样
-  G4ThreeVector dir;//出射方向向量变量
-  G4ThreeVector SD = G4ThreeVector(-x0,-y0,-z0-100.*cm-9.4*mm);//点源指向探测器中心的向量：D-探测器中心，S-点源坐标
-  G4double SDmag2 = SD.mag2();//DS的模方
-  G4double detectorr = 1.5*cm;
-  G4double rcos_star = Invsqrt(1-detectorr*detectorr/SDmag2);//最大theta角偏倚
-  G4double efficiency = (1-rcos_star)/2;//确定角度抽样权重（theta角抽样面积与4π之比）
-  G4double rand1 = CLHEP::RandFlat::shoot();
-  G4double rcos_theta = 1.-(1-rcos_star)*rand1;//均匀抽样theta角
-  G4double rsin_theta = Invsqrt(1-rcos_theta*rcos_theta);
-  G4double rand2 = CLHEP::RandFlat::shoot();
-  G4double rcos_fi = cos(rand2*360.*degree);//均匀抽样phi角
-  G4double rsin_fi = sin(rand2*360.*degree);
-  dir.setX(rsin_theta*rcos_fi);
-  dir.setY(rsin_theta*rsin_fi);
-  dir.setZ(rcos_theta);
-
-  G4ThreeVector star = G4ThreeVector(0,0,1);	//z轴方向
-  G4ThreeVector aim = SD.unit();        //归一化的SD
-  G4ThreeVector axis = star.cross(aim);
-  G4double delta = acos(star.dot(aim));
-  G4RotationMatrix* Rotation = new G4RotationMatrix(axis,delta);
-  dir *= (*Rotation);
-  fParticleGun->SetParticleMomentumDirection(dir); 
-  fParticleGun->GeneratePrimaryVertex(anEvent);
-  
-  // 偏倚权重赋予粒子
-  G4PrimaryVertex* vertex = anEvent->GetPrimaryVertex();
-    if (vertex) {
-        G4PrimaryParticle* primary = vertex->GetPrimary();
-        if (primary) {
-            primary->SetWeight(efficiency);
-        }
+  const double draw=hybrid?G4UniformRand():1;
+  const double pWall=splitWall?(1-opt.reverse)*opt.wallShare:0;
+  if (hybrid && draw<opt.reverse+pWall) {
+    // One physical history consists of a zero-collision adjoint probe
+    // and its forward response. Only the response deposits energy.
+    h.wall=draw>=opt.reverse;
+    const auto start=h.wall?target(panel,wallWidth,wallHeight):target(face,w,height);
+    const auto ray=source-start;
+    h.reverse=true;
+    h.remaining=ray.mag();
+    if (h.wall) {
+      // Integrate free flight to the wall plane, then include collisions
+      // in the remaining wall and housing. Remove direct face paths.
+      h.weight*=calib::areaWeight(wallWidth*wallHeight,dzWall,h.remaining)/pWall;
+      excludeDirect(-ray.unit(),face,w,height);
+    } else {
+      h.weight*=calib::areaWeight(w*height,dz,h.remaining)/opt.reverse;
     }
-
-  delete Rotation;
+    emit(G4Gamma::Gamma(),start,-ray.unit());
+    emit(G4AdjointGamma::Definition(),start,ray.unit());
+    return;
+  }
+  if (hybrid) h.weight/=(1-opt.reverse)*(splitWall?1-opt.wallShare:1);
+  const double a=opt.isotropic;
+  // Use a wider proposal for the collision branch. Even off-axis rays
+  // that scatter back into the crystals retain non-zero probability.
+  const double factor=hybrid?3.0:1.5;
+  G4ThreeVector dir;
+  if (hybrid && opt.trials) {
+    const auto axis=(face-source).unit();
+    if (G4UniformRand()<a) dir=G4RandomDirection();
+    else {
+      const double c=std::pow(G4UniformRand(),1./7), s=std::sqrt(1-c*c);
+      const double phi=2*calib::piValue*G4UniformRand();
+      dir=G4ThreeVector(s*std::cos(phi),s*std::sin(phi),c).rotateUz(axis);
+    }
+    h.weight/=a+(1-a)*calib::lobeRatio(dir.dot(axis));
+  } else {
+    dir=guided && G4UniformRand()>=a ? (target(face,w*factor,height*factor)-source).unit() : G4RandomDirection();
+  }
+  if (guided && !opt.trials) {
+    const double distance=dir.z()<0 ? dz/(-dir.z()) : 0;
+    const auto intercept=source+distance*dir;
+    auto inside=[&](double k) {
+      return distance>0 && std::abs(intercept.x())<=k*w/2 &&
+             std::abs(intercept.y()-m.centerY())<=k*height/2;
+    };
+    const bool aimed=inside(factor);
+    const double ratio=aimed?calib::areaWeight(w*height*factor*factor,dz,distance):1;
+    h.weight*=calib::mixedWeight(a,ratio,aimed);
+  }
+  if (hybrid) {
+    if (splitWall) excludeDirect(dir,panel,wallWidth,wallHeight);
+    else excludeDirect(dir,face,w,height);
+  }
+  G4ParticleDefinition* particle=G4Gamma::Gamma();
+  if (line.particle=="e-") particle=G4Electron::Electron();
+  if (line.particle=="e+") particle=G4Positron::Positron();
+  emit(particle,source,dir);
 }
-
-//开方函数定义
-float B1PrimaryGeneratorAction::Invsqrt(float x)
-{
-	float xhalf = 0.5f*x;
-	int i = *(int*)&x;
-	i = 0x5f375a86- (i>>1);
-	x = *(float*)&i;
-	x = x*(1.5f-xhalf*x*x); 
-	x = x*(1.5f-xhalf*x*x); 
-	x = x*(1.5f-xhalf*x*x);
-	return 1/x;
-}
-
-//....oooOO0OOooo........oooOO0OOooo........oooOO0OOooo........oooOO0OOooo......
-

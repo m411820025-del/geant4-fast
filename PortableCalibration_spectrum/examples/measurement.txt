@@ -1,0 +1,10 @@
+# Synthetic example only. The source and background must use the same ROI.
+roi_keV 50 700
+live_s 3600
+gross_counts 3600
+background_live_s 7200
+background_counts 720
+# Sum of absolute emission yields for ALL lines in source.txt per decay.
+# Relative source intensities must match these yields. Example values only.
+yield_per_decay 0.85
+yield_se 0.005
