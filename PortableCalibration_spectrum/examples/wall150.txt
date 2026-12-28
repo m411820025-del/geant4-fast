@@ -1,0 +1,59 @@
+# All lengths in mm. Pipe axis X. The detector nose is at z = nose_z.
+pipe_inner_diameter 60
+pipe_wall 150
+pipe_length 3500
+gap 20                      # front of instrument to outside of insulation
+insulation 0
+insulation_material G4_AIR  # replace with an actual NIST material when known
+shutter_closed 0
+nose_z -1000
+world_min_side 4000
+world_margin 1000
+# point = near inner wall at x=0. layer = uniform volume of inner annulus.
+source_shape point
+source_length 3000
+source_depth 0.1            # layer thickness, extending into water
+point_inset 0.0001          # avoid putting point exactly on a boundary
+
+# Instrument box: half x, half y, front z relative to nose, distance between
+# panel centres, true wall thickness (the original half-thickness was 1 mm).
+case 83 68 30 195 2
+# W-Co shield rings: inner radius, outer radius, half length, centre z from nose
+ring1 11.5 33.5 5 5
+ring2 13.5 33.5 28.5 -28.5
+ring3 13.5 18 1.5 -58.5
+ring4 13.5 20 6 -66
+ring5 20 33.5 6.5 -63.5
+ring6 22 33.5 1.5 -71.5
+ring7 10 33.5 2 -75
+# Shutter half sizes, bore radius, bore offset, stroke, centre z
+shutter 29 19 7.5 11.5 9 25 17.8
+# Cylindrical Al probe radius, length, front recess radius and depth
+probe 13.5 70 10.5 1
+fin_thickness 1
+# Fin slots: half y, half z, y, z, first fin z, pitch, count (probe frame)
+slot1 3 6.5 -11 -26 -31 2 6
+slot2 4 5.5 -10 -15 -19 2 5
+slot3 6.5 4.5 -7.5 -6 -9 2 4
+slot4 4 6.5 -10 4 -1 2 6
+slot5 2.5 11.5 -11.5 21 11 2 11
+# Upper cavity radius, half length, centre z in probe
+cavity 12 32.75 0.75
+# Boxes: half x/y/z, centre y/z. Extension in cavity frame, pocket in probe.
+extension 7.75 4.5 11 -3.5 21.75
+pocket 4.75 2.5 2.5 -2.5 9
+# Lower cavities: half length, max depth below y=0, centre z in probe
+lower1 3.5 5 3
+lower2 5.5 5 -17
+lower3 4.75 7 -27.25
+# Pairs of Al supports: half x/y/z, positive x, y, z (cavity frame)
+support1 0.5 2.5 4.5 8.25 2.5 28.25
+support2 0.5 2.5 4.5 8.25 2.5 15.25
+support3 2 2.5 0.5 6.75 2.5 10.25
+nylon 7 7.75 7.5 -0.25 24.85
+fill_half 6 7 6.5
+# Full CZT dimensions x/y/z, shared y, two centre z values in fill
+crystals 10 10 5 0.8 -3 3.1
+# density (g/cm3), then mass fractions
+czt_mix 5.78 0.4299 0.0278 0.5423
+shield_mix 14.5 0.92 0.08

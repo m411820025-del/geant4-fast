@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.20)
+project(PortableCalibrationSpectrum LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(WIN32 AND NOT (MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
+  message(FATAL_ERROR "Use MinGW-w64 g++ and a matching Geant4 MT build.")
+endif()
+find_package(Geant4 11.2 REQUIRED COMPONENTS multithreaded)
+add_executable(exampleB1 exampleB1.cc
+  src/Settings.cc src/Efficiency.cc src/B1DetectorConstruction.cc src/B1ActionInitialization.cc
+  src/B1PrimaryGeneratorAction.cc src/ReverseTransport.cc src/ScatterBias.cc src/B1SensitiveDetector.cc
+  src/B1EventAction.cc src/B1RunAction.cc)
+target_include_directories(exampleB1 PRIVATE include)
+if(MINGW AND TARGET Geant4::G4physicslists-static)
+  target_link_libraries(exampleB1 PRIVATE Geant4::G4physicslists-static Geant4::G4run-static Geant4::G4tools)
+  target_link_options(exampleB1 PRIVATE -static -Wl,--stack,16777216)
+else()
+  target_link_libraries(exampleB1 PRIVATE ${Geant4_LIBRARIES})
+endif()
+if(MINGW)
+  target_compile_definitions(exampleB1 PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(exampleB1 PRIVATE -Wa,-mbig-obj)
+endif()
+foreach(input model source czt)
+  configure_file(config/${input}.txt config/${input}.txt COPYONLY)
+endforeach()
+install(TARGETS exampleB1 RUNTIME DESTINATION .)
+install(DIRECTORY config DESTINATION .)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(spectrum_checks tests/core.cc src/Settings.cc)
+  target_include_directories(spectrum_checks PRIVATE include)
+  add_test(NAME inputs_and_sampling COMMAND spectrum_checks)
+  add_test(NAME geometry COMMAND exampleB1 --threads 1 --check)
+  add_test(NAME hybrid_mt COMMAND exampleB1 --events 2000 --threads 2 --out smoke)
+
+  add_executable(efficiency_checks tests/efficiency.cc src/Settings.cc src/Efficiency.cc)
+  target_include_directories(efficiency_checks PRIVATE include)
+  add_test(NAME absolute_efficiency COMMAND efficiency_checks)
+  add_test(NAME thick_scatter_mt COMMAND exampleB1 --threads 2 --events 3000 --batches 2
+    --model "${PROJECT_SOURCE_DIR}/examples/wall120.txt"
+    --measurement "${PROJECT_SOURCE_DIR}/examples/measurement.txt" --out thick-test)
+  add_test(NAME activity_replay COMMAND exampleB1 --activity-from thick-test/efficiency.csv
+    --measurement "${PROJECT_SOURCE_DIR}/examples/measurement.txt" --out replay-test)
+  set_tests_properties(activity_replay PROPERTIES DEPENDS thick_scatter_mt)
+  add_test(NAME identical_activity COMMAND ${CMAKE_COMMAND} -E compare_files
+    thick-test/activity.csv replay-test/activity.csv)
+  set_tests_properties(identical_activity PROPERTIES DEPENDS activity_replay)
+endif()

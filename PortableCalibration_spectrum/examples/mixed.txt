@@ -1,0 +1,5 @@
+# Independent emissions, illustrative weights only
+gamma 662    2
+gamma 1332.5 1
+e-    500    1
+e+    511    1

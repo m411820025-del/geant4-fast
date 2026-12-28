@@ -1,0 +1,5 @@
+PortableCalibration_spectrum, Windows x86-64.
+Geant4 11.5.0 (MT) from m411820025-del/geant4-fast 878b78404c99b63193618abfcc9c4d1bd34769b2.
+Static application-specific build with MinGW-w64 GCC 14 POSIX.
+See windows/MinGWGeant4.cmake for the Penelope TLS change and README.md for build instructions.
+This product includes software developed by Members of the Geant4 Collaboration ( http://cern.ch/geant4 ).

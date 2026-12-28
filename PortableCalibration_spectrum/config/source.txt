@@ -1,0 +1,2 @@
+# particle   kinetic_energy_keV   relative_intensity
+gamma 662 1
