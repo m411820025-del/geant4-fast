@@ -1,0 +1,2 @@
+# Type  Energy(keV) InnerRadius(cm) OuterRadius(cm) Insulation(cm) Distance(cm) Shield Efficiency
+1 662 2 3 2 100 yes 5.75977175e-05 1.28199000e+05

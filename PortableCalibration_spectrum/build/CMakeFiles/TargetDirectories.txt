@@ -1,0 +1,8 @@
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/exampleB1.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/B1.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/edit_cache.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/rebuild_cache.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/list_install_components.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/install.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/install/local.dir
+/home/wcy/Geant4.10.07/PortableCalibration_spectrum/build/CMakeFiles/install/strip.dir
